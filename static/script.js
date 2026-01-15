@@ -83,8 +83,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 fullResponse += chunk;
                 
                 // Real-time render: Filter out A2UI JSON blocks to avoid showing raw data
-                const textToDisplay = filterA2UIBlock(fullResponse);
-                responseBubble.innerHTML = marked.parse(textToDisplay);
+                const uiState = processA2UIState(fullResponse);
+                
+                // Ensure bubble structure has content and loader areas
+                let contentArea = responseBubble.querySelector('.content-area');
+                let loaderArea = responseBubble.querySelector('.loading-area');
+                
+                if (!contentArea) {
+                    // Initialize structure on first render
+                    responseBubble.innerHTML = '';
+                    
+                    contentArea = document.createElement('div');
+                    contentArea.className = 'content-area';
+                    responseBubble.appendChild(contentArea);
+                    
+                    loaderArea = document.createElement('div');
+                    loaderArea.className = 'loading-area';
+                    loaderArea.style.display = 'none';
+                    // Persistent loader HTML
+                    loaderArea.innerHTML = '<div class="a2ui-loading"><div class="wave-indicator"><div class="bar"></div><div class="bar"></div><div class="bar"></div></div> 質問項目生成中...</div>';
+                    responseBubble.appendChild(loaderArea);
+                }
+
+                contentArea.innerHTML = marked.parse(uiState.displayContent);
+                loaderArea.style.display = uiState.showLoading ? 'block' : 'none';
                 
                 scrollToBottom();
             }
@@ -103,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function filterA2UIBlock(text) {
+    function processA2UIState(text) {
         // Regex to find strictly the START of a potential A2UI block
         // Matches ```, optional lang, whitespace, and a { or [
         const blockStartRegex = /```[\w-]*\s*(?:\{|\[)/g;
@@ -128,31 +150,37 @@ document.addEventListener('DOMContentLoaded', () => {
             const closeMatch = contentBody.match(closeRegex);
 
             if (!closeMatch) {
-                // It is OPEN (incomplete). Hide it entirely.
-                return text.substring(0, startIndex).trim();
+                // It is OPEN (incomplete). Hide it entirely and show loading.
+                return {
+                    displayContent: text.substring(0, startIndex).trim(),
+                    showLoading: true
+                };
             } else {
                 // It is CLOSED. Check if it looks like A2UI.
                 // We extract the full block content
                 const fullBlock = contentAfter.substring(0, lastMatch[0].length + closeMatch.index + 3); // +3 for ```
                 
                 // Try to validate as A2UI
-                // (Simplified validation here to determine "Hide" vs "Show")
-                // If it looks like A2UI, we keep it hidden (return prev text).
-                // If it doesn't, we show it (return full text).
                 if (looksLikeA2UI(fullBlock)) {
-                     // It is A2UI. keep it hidden.
-                     // IMPORTANT: We must NOT render it as text. 
-                     // Ideally we would trigger `checkForA2UI` here for incremental render,
-                     // but for now, we just hide it and let the final pass render it.
-                     return text.substring(0, startIndex).trim();
+                     // It is A2UI. keep it hidden and show loading until fully handled by checkForA2UI later
+                     return {
+                        displayContent: text.substring(0, startIndex).trim(),
+                        showLoading: true
+                     };
                 } else {
                     // It is just a code block. Show it.
-                    return text;
+                    return {
+                        displayContent: text,
+                        showLoading: false
+                    };
                 }
             }
         }
         
-        return text;
+        return {
+            displayContent: text,
+            showLoading: false
+        };
     }
 
     function looksLikeA2UI(blockText) {

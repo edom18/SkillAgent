@@ -301,3 +301,55 @@ textarea::placeholder {
 .a2ui-btn:active {
     transform: translateY(0);
 }
+
+/* Loading Indicator */
+.a2ui-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    margin-top: 0.5rem;
+    padding: 0.6rem 0.8rem;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 0.5rem;
+}
+
+.wave-indicator {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 14px;
+}
+
+.wave-indicator .bar {
+    width: 3px;
+    height: 100%;
+    background-color: var(--text-muted);
+    border-radius: 4px;
+    animation: wave 1s ease-in-out infinite;
+}
+
+.wave-indicator .bar:nth-child(1) {
+    animation-delay: 0s;
+}
+
+.wave-indicator .bar:nth-child(2) {
+    animation-delay: 0.15s;
+}
+
+.wave-indicator .bar:nth-child(3) {
+    animation-delay: 0.3s;
+}
+
+@keyframes wave {
+
+    0%,
+    100% {
+        transform: scaleY(0.4);
+    }
+
+    50% {
+        transform: scaleY(1);
+    }
+}
