@@ -82,10 +82,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const chunk = decoder.decode(value, { stream: true });
                 fullResponse += chunk;
                 
-                // Real-time render: check if we are potentially in a code block
-                // If we are, we might want to delay rendering or just render as is
-                // For MVP, we render as is, and the "final" pass will clean it up
-                responseBubble.innerHTML = marked.parse(fullResponse);
+                // Real-time render: Filter out A2UI JSON blocks to avoid showing raw data
+                const textToDisplay = filterA2UIBlock(fullResponse);
+                responseBubble.innerHTML = marked.parse(textToDisplay);
                 
                 scrollToBottom();
             }
@@ -93,16 +92,82 @@ document.addEventListener('DOMContentLoaded', () => {
             // Final update and history push
             messageHistory.push({ role: "assistant", content: fullResponse });
             
-            // Post-processing: Check for special blocks
-            // IMPORTANT: We must re-process the bubble content based on the final fullResponse
-            // This ensures we strip the raw JSON and replace it with the UI
-            const processed = checkForA2UI(fullResponse, responseBubble);
+            // Post-processing: Check for special blocks and render UI
+            // We use the fullResponse here to ensure we capture the complete block
             checkForSkill(fullResponse);
+            checkForA2UI(fullResponse, responseBubble);
 
         } catch (error) {
             console.error('Error:', error);
             responseBubble.textContent = "Sorry, something went wrong. Please try again.";
         }
+    }
+
+    function filterA2UIBlock(text) {
+        // Regex to find strictly the START of a potential A2UI block
+        // Matches ```, optional lang, whitespace, and a { or [
+        const blockStartRegex = /```[\w-]*\s*(?:\{|\[)/g;
+        
+        let match;
+        // Find the LAST match to handle multiple blocks (though usually one A2UI per message)
+        let lastMatch = null;
+        while ((match = blockStartRegex.exec(text)) !== null) {
+            lastMatch = match;
+        }
+
+        if (lastMatch) {
+            const startIndex = lastMatch.index;
+            const contentAfter = text.substring(startIndex);
+            
+            // Check if it's closed
+            const closeRegex = /```/;
+            // We need to match the close AFTER the start match we found
+            // Since we extracted substring, we just look for ```
+            // Note: contentAfter starts with ``` (the opening). We skip that.
+            const contentBody = contentAfter.substring(lastMatch[0].length);
+            const closeMatch = contentBody.match(closeRegex);
+
+            if (!closeMatch) {
+                // It is OPEN (incomplete). Hide it entirely.
+                return text.substring(0, startIndex).trim();
+            } else {
+                // It is CLOSED. Check if it looks like A2UI.
+                // We extract the full block content
+                const fullBlock = contentAfter.substring(0, lastMatch[0].length + closeMatch.index + 3); // +3 for ```
+                
+                // Try to validate as A2UI
+                // (Simplified validation here to determine "Hide" vs "Show")
+                // If it looks like A2UI, we keep it hidden (return prev text).
+                // If it doesn't, we show it (return full text).
+                if (looksLikeA2UI(fullBlock)) {
+                     // It is A2UI. keep it hidden.
+                     // IMPORTANT: We must NOT render it as text. 
+                     // Ideally we would trigger `checkForA2UI` here for incremental render,
+                     // but for now, we just hide it and let the final pass render it.
+                     return text.substring(0, startIndex).trim();
+                } else {
+                    // It is just a code block. Show it.
+                    return text;
+                }
+            }
+        }
+        
+        return text;
+    }
+
+    function looksLikeA2UI(blockText) {
+        // blockText is ```...```
+        try {
+            // Extract content
+            const contentMatch = blockText.match(/```[\w-]*\s*([\s\S]*?)\s*```/);
+            if (contentMatch && contentMatch[1]) {
+                const json = JSON.parse(contentMatch[1]);
+                return json.rootId && Array.isArray(json.components);
+            }
+        } catch (e) {
+            return false;
+        }
+        return false;
     }
 
     function appendMessage(role, text) {
