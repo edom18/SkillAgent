@@ -82,8 +82,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const chunk = decoder.decode(value, { stream: true });
                 fullResponse += chunk;
                 
-                // We render text as it comes, but we also scan for code blocks at the end
-                // Simply rendering marked.parse(fullResponse) is usually safe for partials
+                // Real-time render: check if we are potentially in a code block
+                // If we are, we might want to delay rendering or just render as is
+                // For MVP, we render as is, and the "final" pass will clean it up
                 responseBubble.innerHTML = marked.parse(fullResponse);
                 
                 scrollToBottom();
@@ -93,8 +94,10 @@ document.addEventListener('DOMContentLoaded', () => {
             messageHistory.push({ role: "assistant", content: fullResponse });
             
             // Post-processing: Check for special blocks
+            // IMPORTANT: We must re-process the bubble content based on the final fullResponse
+            // This ensures we strip the raw JSON and replace it with the UI
+            const processed = checkForA2UI(fullResponse, responseBubble);
             checkForSkill(fullResponse);
-            checkForA2UI(fullResponse, responseBubble);
 
         } catch (error) {
             console.error('Error:', error);
@@ -137,28 +140,51 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function checkForA2UI(text, parentElement) {
-        // Look for ```a2ui ... ``` block
-        const regex = /```a2ui\s*([\s\S]*?)\s*```/;
-        const match = text.match(regex);
+        // Look for any code block. Capture strict content.
+        // Regex explanation:
+        // ```       : Match opening backticks
+        // [\w-]*    : Match optional language tag (any word chars or dashes)
+        // \s*       : Match whitespace (newline)
+        // ([\s\S]*?): Capture the content (non-greedy)
+        // \s*       : Match trailing whitespace
+        // ```       : Match closing backticks
+        const regex = /```[\w-]*\s*([\s\S]*?)\s*```/g;
+        let match;
+        let foundA2UI = false;
         
-        if (match && match[1]) {
+        // We iterate matches to find one that looks like A2UI
+        while ((match = regex.exec(text)) !== null) {
             try {
-                const a2uiData = JSON.parse(match[1]);
-                renderA2UI(a2uiData, parentElement);
+                const potentialJson = match[1];
+                // Attempt to parse. 
+                // Note: If the content is not JSON (e.g. python code), this throws.
+                const a2uiData = JSON.parse(potentialJson);
                 
-                // Optional: Hide the raw JSON block for cleaner UI
-                // We re-render the text content WITHOUT the JSON block
-                const cleanedText = text.replace(match[0], '').trim();
-                parentElement.innerHTML = marked.parse(cleanedText);
-                
-                // Append the rendered UI container
-                const uiContainer = document.createElement('div');
-                uiContainer.className = 'a2ui-container';
-                renderA2UI(a2uiData, uiContainer);
-                parentElement.parentElement.appendChild(uiContainer); 
-                
+                // Validate A2UI structure: must have rootId and components
+                if (a2uiData.rootId && Array.isArray(a2uiData.components)) {
+                    foundA2UI = true;
+                    
+                    // Render the text WITHOUT this specific code block
+                    const cleanedText = text.replace(match[0], '').trim();
+                    parentElement.innerHTML = marked.parse(cleanedText);
+                    
+                    // Create Container for UI
+                    const uiContainer = document.createElement('div');
+                    uiContainer.className = 'a2ui-container';
+                    
+                    // Render into the container
+                    renderA2UI(a2uiData, uiContainer);
+                    
+                    // Append to DOM
+                    if (parentElement.parentElement) {
+                        parentElement.parentElement.appendChild(uiContainer);
+                    }
+                    
+                    // Only render the first valid A2UI block found
+                    break; 
+                }
             } catch (e) {
-                console.error("Failed to parse A2UI JSON", e);
+                // Not JSON, ignore
             }
         }
     }
@@ -168,7 +194,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const componentMap = new Map();
         data.components.forEach(c => componentMap.set(c.id, c));
         
-        if (!componentMap.has(data.rootId)) return;
+        if (!componentMap.has(data.rootId)) {
+            console.error("Root ID not found in components");
+            return;
+        }
 
         const root = createComponent(componentMap.get(data.rootId), componentMap);
         container.appendChild(root);
@@ -184,7 +213,7 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'Container':
                 el = document.createElement('div');
                 el.className = `a2ui-component a2ui-container-box ${comp.layout || 'column'}`;
-                if (comp.children) {
+                if (comp.children && Array.isArray(comp.children)) {
                     comp.children.forEach(childId => {
                         const childEl = createComponent(map.get(childId), map);
                         el.appendChild(childEl);
@@ -195,36 +224,44 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'Text':
                 el = document.createElement('div');
                 el.className = 'a2ui-component a2ui-text';
-                el.textContent = comp.text;
+                el.textContent = comp.text || '';
                 break;
                 
             case 'Button':
                 el = document.createElement('button');
                 el.className = 'a2ui-component a2ui-btn';
-                el.textContent = comp.text;
-                el.onclick = () => handleA2UIAction(comp.action, el);
+                el.textContent = comp.text || 'Button';
+                // Use action or text as the message payload
+                const payload = comp.action || comp.text;
+                el.onclick = () => handleA2UIAction(payload, el);
                 break;
                 
+            case 'Image': // Basic support for Image if needed in future
+                el = document.createElement('img');
+                el.className = 'a2ui-component a2ui-image';
+                el.src = comp.url || '';
+                el.alt = comp.alt || '';
+                break;
+
             default:
+                // Fallback for unknown components
                 el = document.createElement('div');
-                el.textContent = `Unknown component: ${comp.type}`;
+                el.className = 'a2ui-component a2ui-unknown';
+                el.textContent = `[${comp.type}]`;
         }
         
         return el;
     }
 
     function handleA2UIAction(action, btnElement) {
-        // Send the action as a user message
         sendMessage(action);
         
-        // Ephemeral Logic: Disable buttons in the same container to prevent double-submit
-        // Or simply remove the UI. For now, let's disable the clicked button.
-        // User requested ephemeral: "User answers... delete UI"
-        
-        // Find the top-level A2UI container and remove it
+        // Ephemeral: Dissolve the UI
         const uiContainer = btnElement.closest('.a2ui-container');
         if (uiContainer) {
-            uiContainer.remove();
+            // Optional: Fade out effect
+            uiContainer.style.opacity = '0.5';
+            uiContainer.style.pointerEvents = 'none';
         }
     }
 });
