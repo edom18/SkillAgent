@@ -22,7 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    sendBtn.addEventListener('click', sendMessage);
+    sendBtn.addEventListener('click', () => sendMessage());
 
     // Download functionality
     downloadBtn.addEventListener('click', () => {
@@ -39,13 +39,15 @@ document.addEventListener('DOMContentLoaded', () => {
         URL.revokeObjectURL(url);
     });
 
-    async function sendMessage() {
-        const text = userInput.value.trim();
+    async function sendMessage(textOverride = null) {
+        const text = textOverride || userInput.value.trim();
         if (!text) return;
 
-        // Clear input
-        userInput.value = '';
-        userInput.style.height = 'auto';
+        // Clear input if it was user-typed
+        if (!textOverride) {
+            userInput.value = '';
+            userInput.style.height = 'auto';
+        }
 
         // Add user message to UI
         appendMessage('user', text);
@@ -69,6 +71,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
+            
+            // Temporary buffer to handle updates
+            let currentTextBuffer = "";
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -77,19 +82,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 const chunk = decoder.decode(value, { stream: true });
                 fullResponse += chunk;
                 
-                // Update UI with rendered Markdown
+                // We render text as it comes, but we also scan for code blocks at the end
+                // Simply rendering marked.parse(fullResponse) is usually safe for partials
                 responseBubble.innerHTML = marked.parse(fullResponse);
                 
-                // Scroll to bottom
-                const chatContainer = document.querySelector('.chat-container');
-                chatContainer.scrollTop = chatContainer.scrollHeight;
+                scrollToBottom();
             }
 
             // Final update and history push
             messageHistory.push({ role: "assistant", content: fullResponse });
             
-            // Check for skill definition
+            // Post-processing: Check for special blocks
             checkForSkill(fullResponse);
+            checkForA2UI(fullResponse, responseBubble);
 
         } catch (error) {
             console.error('Error:', error);
@@ -109,26 +114,117 @@ document.addEventListener('DOMContentLoaded', () => {
         
         msgDiv.appendChild(bubble);
         chatHistory.appendChild(msgDiv);
-
-        // Scroll to bottom
-        const chatContainer = document.querySelector('.chat-container');
-        chatContainer.scrollTop = chatContainer.scrollHeight;
+        scrollToBottom();
 
         return bubble;
     }
 
+    function scrollToBottom() {
+        const chatContainer = document.querySelector('.chat-container');
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+
     function checkForSkill(text) {
-        // Look for ```skill-definition ... ``` block
         const regex = /```skill-definition\s*([\s\S]*?)\s*```/;
         const match = text.match(regex);
         
         if (match && match[1]) {
             currentSkillContent = match[1].trim();
             downloadBtn.disabled = false;
-            
-            // Optional: Highlight that a skill is ready by styling the button
             downloadBtn.style.borderColor = 'var(--primary)';
             downloadBtn.style.color = 'var(--primary)';
+        }
+    }
+
+    function checkForA2UI(text, parentElement) {
+        // Look for ```a2ui ... ``` block
+        const regex = /```a2ui\s*([\s\S]*?)\s*```/;
+        const match = text.match(regex);
+        
+        if (match && match[1]) {
+            try {
+                const a2uiData = JSON.parse(match[1]);
+                renderA2UI(a2uiData, parentElement);
+                
+                // Optional: Hide the raw JSON block for cleaner UI
+                // We re-render the text content WITHOUT the JSON block
+                const cleanedText = text.replace(match[0], '').trim();
+                parentElement.innerHTML = marked.parse(cleanedText);
+                
+                // Append the rendered UI container
+                const uiContainer = document.createElement('div');
+                uiContainer.className = 'a2ui-container';
+                renderA2UI(a2uiData, uiContainer);
+                parentElement.parentElement.appendChild(uiContainer); 
+                
+            } catch (e) {
+                console.error("Failed to parse A2UI JSON", e);
+            }
+        }
+    }
+
+    // A2UI Renderer
+    function renderA2UI(data, container) {
+        const componentMap = new Map();
+        data.components.forEach(c => componentMap.set(c.id, c));
+        
+        if (!componentMap.has(data.rootId)) return;
+
+        const root = createComponent(componentMap.get(data.rootId), componentMap);
+        container.appendChild(root);
+        scrollToBottom();
+    }
+
+    function createComponent(comp, map) {
+        if (!comp) return document.createElement('div');
+
+        let el;
+        
+        switch (comp.type) {
+            case 'Container':
+                el = document.createElement('div');
+                el.className = `a2ui-component a2ui-container-box ${comp.layout || 'column'}`;
+                if (comp.children) {
+                    comp.children.forEach(childId => {
+                        const childEl = createComponent(map.get(childId), map);
+                        el.appendChild(childEl);
+                    });
+                }
+                break;
+                
+            case 'Text':
+                el = document.createElement('div');
+                el.className = 'a2ui-component a2ui-text';
+                el.textContent = comp.text;
+                break;
+                
+            case 'Button':
+                el = document.createElement('button');
+                el.className = 'a2ui-component a2ui-btn';
+                el.textContent = comp.text;
+                el.onclick = () => handleA2UIAction(comp.action, el);
+                break;
+                
+            default:
+                el = document.createElement('div');
+                el.textContent = `Unknown component: ${comp.type}`;
+        }
+        
+        return el;
+    }
+
+    function handleA2UIAction(action, btnElement) {
+        // Send the action as a user message
+        sendMessage(action);
+        
+        // Ephemeral Logic: Disable buttons in the same container to prevent double-submit
+        // Or simply remove the UI. For now, let's disable the clicked button.
+        // User requested ephemeral: "User answers... delete UI"
+        
+        // Find the top-level A2UI container and remove it
+        const uiContainer = btnElement.closest('.a2ui-container');
+        if (uiContainer) {
+            uiContainer.remove();
         }
     }
 });

@@ -170,7 +170,8 @@ header {
     padding: 0.75rem 1rem;
     border-radius: 1rem;
     border: 1px solid var(--border-color);
-    align-items: flex-end; /* Align bottom for multiline */
+    align-items: flex-end;
+    /* Align bottom for multiline */
     transition: ring 0.2s;
 }
 
@@ -221,8 +222,15 @@ textarea::placeholder {
 }
 
 @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: translateY(0); }
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
 /* Custom Scrollbar */
@@ -241,4 +249,55 @@ textarea::placeholder {
 
 ::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
+}
+
+/* A2UI Styles */
+.a2ui-container {
+    margin-top: 1rem;
+    padding: 0.5rem;
+    animation: fadeIn 0.3s ease;
+}
+
+.a2ui-container-box {
+    display: flex;
+    gap: 0.75rem;
+}
+
+.a2ui-container-box.column {
+    flex-direction: column;
+}
+
+.a2ui-container-box.row {
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+
+.a2ui-text {
+    margin-bottom: 0.5rem;
+    font-size: 0.95rem;
+    color: var(--text-color);
+}
+
+.a2ui-btn {
+    background-color: rgba(59, 130, 246, 0.15);
+    border: 1px solid var(--primary);
+    color: var(--primary);
+    padding: 0.6rem 1.2rem;
+    border-radius: 2rem;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.9rem;
+    transition: all 0.2s;
+    font-weight: 500;
+}
+
+.a2ui-btn:hover {
+    background-color: var(--primary);
+    color: white;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+}
+
+.a2ui-btn:active {
+    transform: translateY(0);
 }
